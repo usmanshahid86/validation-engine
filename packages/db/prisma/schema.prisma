@@ -1,0 +1,649 @@
+// ─── Prisma Schema — Twilight Validation Engine ───────────────────────────────
+// Financial precision rules:
+//   USD monetary values  → Decimal @db.Decimal(20,8)
+//   BTC / sats           → BigInt
+//   Contract quantities  → Int or BigInt
+//   Never Float for canonical monetary storage
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─── Enums ────────────────────────────────────────────────────────────────────
+
+enum OpportunityStatus {
+  detected
+  normalized
+  materialized
+  scored
+  policy_rejected
+  policy_approved
+  allocated
+  planned
+  selected_for_execution
+  stale
+  superseded
+  archived
+}
+
+enum ExecutionPlanStatus {
+  drafted
+  ai_recommended
+  risk_approved
+  queued
+  dispatched
+  partially_executed
+  completed
+  failed
+  abandoned
+}
+
+enum PositionStatus {
+  opening
+  partially_hedged
+  hedged
+  active
+  degraded_hold
+  rebalance_pending
+  closing
+  closed
+  reconciled
+  attributed
+  reported
+  emergency_neutralized
+}
+
+enum TwilightSubmissionStatus {
+  submission_pending
+  request_id_received
+  fill_confirmed
+  submission_ambiguous
+  recovery_required
+  cancelled
+}
+
+enum AccountLeaseStatus {
+  active
+  released
+  stale
+}
+
+enum StrategyCategory {
+  Directional
+  CexOnly
+  DeltaNeutral
+  FundingArb
+  Conservative
+  CapitalEfficient
+  FundingHarvest
+  DualArb
+  BybitInverse
+}
+
+enum RiskLevel {
+  low
+  medium
+  high
+}
+
+enum ExecutionTemplate {
+  external_first_hedge
+  twilight_first_hedge
+  staged_hedgeable_scale_in
+  normal_unwind
+  emergency_unwind
+  rebalance_correction
+}
+
+enum TwilightUtilityLabel {
+  TWILIGHT_ESSENTIAL
+  TWILIGHT_HELPFUL
+  TWILIGHT_INCIDENTAL
+  TWILIGHT_IRRELEVANT
+}
+
+enum RuntimeMode {
+  simulation
+  paper_execution
+  shadow
+  live_safe_mode
+  live_normal_mode
+  live_degraded_mode
+  paused
+}
+
+enum VenueOrderStatus {
+  pending
+  open
+  partially_filled
+  filled
+  cancelled
+  rejected
+  expired
+}
+
+enum ReconciliationOutcome {
+  clean
+  drift_detected
+  repaired
+  repair_failed
+}
+
+// ─── Strategy Family ──────────────────────────────────────────────────────────
+
+model strategy_family {
+  id                   String           @id @default(cuid())
+  family_key           String           @unique
+  source_api_id        String           @unique
+  name                 String
+  category             StrategyCategory
+  risk_level           RiskLevel
+  raw_definition       Json
+  is_active            Boolean          @default(true)
+  last_ingested_at     DateTime?
+  created_at           DateTime         @default(now())
+  updated_at           DateTime         @updatedAt
+
+  opportunity_instances opportunity_instance[]
+
+  @@index([category])
+  @@index([is_active])
+}
+
+// ─── Opportunity Instance ─────────────────────────────────────────────────────
+
+model opportunity_instance {
+  id                   String             @id @default(cuid())
+  strategy_family_id   String
+  status               OpportunityStatus  @default(detected)
+  raw_api_payload      Json
+  normalized_data      Json?
+  signal_captured_at   DateTime
+  materialized_at      DateTime?
+  stale_at             DateTime?
+  superseded_by_id     String?
+  experiment_cohort_id String?
+  created_at           DateTime           @default(now())
+  updated_at           DateTime           @updatedAt
+
+  strategy_family      strategy_family    @relation(fields: [strategy_family_id], references: [id])
+  experiment_cohort    experiment_cohort? @relation(fields: [experiment_cohort_id], references: [id])
+  superseded_by        opportunity_instance?  @relation("Supersedes", fields: [superseded_by_id], references: [id])
+  supersedes           opportunity_instance[] @relation("Supersedes")
+
+  ai_score_snapshot    ai_score_snapshot?
+  policy_result        policy_result?
+  execution_plans      execution_plan[]
+  counterfactual_baseline counterfactual_baseline?
+
+  @@index([strategy_family_id])
+  @@index([status])
+  @@index([signal_captured_at])
+  @@index([experiment_cohort_id])
+}
+
+// ─── AI Score Snapshot ────────────────────────────────────────────────────────
+
+model ai_score_snapshot {
+  id                        String   @id @default(cuid())
+  opportunity_instance_id   String   @unique
+  twilight_relevance        Decimal  @db.Decimal(5, 4)
+  executability             Decimal  @db.Decimal(5, 4)
+  expected_attractiveness   Decimal  @db.Decimal(5, 4)
+  confidence                Decimal  @db.Decimal(5, 4)
+  template_preferences      String[]
+  leverage_hint             Decimal? @db.Decimal(8, 2)
+  size_fraction_hint        Decimal? @db.Decimal(5, 4)
+  bounded_params            Json?
+  skip_suggestion           Boolean  @default(false)
+  skip_rationale            String?
+  risk_flags                String[]
+  text_rationale            String
+  scorer_version            String
+  duration_ms               Int
+  scored_at                 DateTime
+  created_at                DateTime @default(now())
+
+  opportunity_instance      opportunity_instance @relation(fields: [opportunity_instance_id], references: [id])
+
+  @@index([opportunity_instance_id])
+}
+
+// ─── Policy Result ────────────────────────────────────────────────────────────
+
+model policy_result {
+  id                      String   @id @default(cuid())
+  opportunity_instance_id String   @unique
+  decision                String   // 'approved' | 'rejected'
+  reason_codes            String[]
+  metadata                Json
+  mode_transition_suggestion String?
+  checked_at              DateTime
+  created_at              DateTime @default(now())
+
+  opportunity_instance    opportunity_instance @relation(fields: [opportunity_instance_id], references: [id])
+
+  @@index([opportunity_instance_id])
+  @@index([decision])
+}
+
+// ─── Policy Profile ───────────────────────────────────────────────────────────
+
+model policy_profile {
+  id                          String   @id @default(cuid())
+  name                        String   @unique
+  is_active                   Boolean  @default(false)
+  min_twilight_relevance_score Decimal @db.Decimal(5, 4)
+  min_executability_score     Decimal  @db.Decimal(5, 4)
+  min_confidence_score        Decimal  @db.Decimal(5, 4)
+  daily_loss_cap_pct          Decimal  @db.Decimal(8, 4)
+  max_concurrent_positions    Int
+  max_leverage_allowed        Decimal  @db.Decimal(8, 2)
+  max_pool_capacity_pct       Decimal  @db.Decimal(5, 4)
+  max_venue_exposure_usd      Decimal  @db.Decimal(20, 8)
+  max_category_exposure_usd   Decimal  @db.Decimal(20, 8)
+  max_net_btc_exposure_usd    Decimal  @db.Decimal(20, 8)
+  max_signal_age_ms           Int
+  max_parse_failure_rate_pct  Decimal  @db.Decimal(5, 4)
+  max_ambiguity_rate_pct      Decimal  @db.Decimal(5, 4)
+  max_unlock_recovery_per_hour Int
+  max_request_timeout_rate_pct Decimal @db.Decimal(5, 4)
+  health_window_ms            Int
+  safe_mode_disabled_templates String[]
+  require_manual_approval     Boolean  @default(false)
+  disabled_templates          String[]
+  // Max hold durations per category (ms). 0 = unlimited.
+  max_hold_ms_funding_arb     Int      @default(0)
+  max_hold_ms_delta_neutral   Int      @default(0)
+  max_hold_ms_bybit_inverse   Int      @default(0)
+  max_hold_ms_directional     Int      @default(86400000)  // 24h default for Directional
+  max_hold_ms_default         Int      @default(0)
+  created_at                  DateTime @default(now())
+  updated_at                  DateTime @updatedAt
+}
+
+// ─── Experiment Cohort ────────────────────────────────────────────────────────
+
+model experiment_cohort {
+  id                   String    @id @default(cuid())
+  name                 String    @unique
+  hypothesis           String
+  started_at           DateTime
+  ended_at             DateTime?
+  conclusion           String?
+  created_at           DateTime  @default(now())
+  updated_at           DateTime  @updatedAt
+
+  opportunity_instances opportunity_instance[]
+  position_instances    position_instance[]
+}
+
+// ─── Execution Plan ───────────────────────────────────────────────────────────
+
+model execution_plan {
+  id                      String              @id @default(cuid())
+  opportunity_instance_id String
+  status                  ExecutionPlanStatus @default(drafted)
+  template                ExecutionTemplate
+  steps_json              Json
+  total_notional_usd      Decimal             @db.Decimal(20, 8)
+  max_leverage            Decimal             @db.Decimal(8, 2)
+  estimated_fees_usd      Decimal             @db.Decimal(20, 8)
+  allocated_size_usd      Decimal             @db.Decimal(20, 8)
+  risk_metadata           Json?
+  approved_by             String?
+  approved_at             DateTime?
+  dispatched_at           DateTime?
+  completed_at            DateTime?
+  created_at              DateTime            @default(now())
+  updated_at              DateTime            @updatedAt
+
+  opportunity_instance    opportunity_instance @relation(fields: [opportunity_instance_id], references: [id])
+  position_instances      position_instance[]
+  execution_events        execution_event[]
+
+  @@index([opportunity_instance_id])
+  @@index([status])
+}
+
+// ─── Position Instance ────────────────────────────────────────────────────────
+
+model position_instance {
+  id                      String         @id @default(cuid())
+  execution_plan_id       String
+  experiment_cohort_id    String?
+  status                  PositionStatus @default(opening)
+  category                StrategyCategory
+  template                ExecutionTemplate
+  net_delta_usd           Decimal        @db.Decimal(20, 8)
+  total_notional_usd      Decimal        @db.Decimal(20, 8)
+  zkos_account_index      Int?
+  hedge_ready_at          DateTime?
+  degraded_at             DateTime?
+  closed_at               DateTime?
+  emergency_exit_reason   String?
+  thesis_validity_checklist Json?        // ThesisValidityChecklist — updated each monitor cycle
+  thesis_valid            Boolean        @default(true)
+  created_at              DateTime       @default(now())
+  updated_at              DateTime       @updatedAt
+
+  execution_plan          execution_plan  @relation(fields: [execution_plan_id], references: [id])
+  experiment_cohort       experiment_cohort? @relation(fields: [experiment_cohort_id], references: [id])
+  venue_orders            venue_order[]
+  position_snapshots      position_snapshot[]
+  pnl_ledger_entries      pnl_ledger_entry[]
+  twilight_account_lease  twilight_account_lease?
+  twilight_submission_record twilight_submission_record?
+  twilight_utility_assessment twilight_utility_assessment?
+  rebalance_records       rebalance_record[]
+
+  @@index([execution_plan_id])
+  @@index([status])
+  @@index([category])
+  @@index([experiment_cohort_id])
+}
+
+// ─── Venue Order ──────────────────────────────────────────────────────────────
+
+model venue_order {
+  id                   String           @id @default(cuid())
+  position_instance_id String
+  venue                String
+  venue_order_id       String?          // assigned by venue
+  client_order_id      String?          // our idempotency key (newClientOrderId / orderLinkId)
+  symbol               String
+  side                 String           // LONG | SHORT
+  order_type           String           // MARKET | LIMIT
+  size_usd             Decimal          @db.Decimal(20, 8)
+  size_contracts       BigInt?
+  leverage             Decimal          @db.Decimal(8, 2)
+  entry_price          Decimal?         @db.Decimal(20, 8)
+  status               VenueOrderStatus @default(pending)
+  is_hedge_leg         Boolean          @default(false)
+  placed_at            DateTime?
+  filled_at            DateTime?
+  cancelled_at         DateTime?
+  raw_response         Json?
+  created_at           DateTime         @default(now())
+  updated_at           DateTime         @updatedAt
+
+  position_instance    position_instance @relation(fields: [position_instance_id], references: [id])
+  venue_fills          venue_fill[]
+
+  @@index([position_instance_id])
+  @@index([venue, venue_order_id])
+  @@index([status])
+}
+
+// ─── Venue Fill ───────────────────────────────────────────────────────────────
+
+model venue_fill {
+  id              String   @id @default(cuid())
+  venue_order_id  String
+  fill_price      Decimal  @db.Decimal(20, 8)
+  fill_size_usd   Decimal  @db.Decimal(20, 8)
+  fill_qty        Decimal  @db.Decimal(20, 8)
+  fee_usd         Decimal  @db.Decimal(20, 8)
+  fee_asset       String?
+  filled_at       DateTime
+  raw_fill        Json?
+  created_at      DateTime @default(now())
+
+  venue_order     venue_order @relation(fields: [venue_order_id], references: [id])
+
+  @@index([venue_order_id])
+  @@index([filled_at])
+}
+
+// ─── Execution Event (append-only log) ───────────────────────────────────────
+
+model execution_event {
+  id               String   @id @default(cuid())
+  execution_plan_id String
+  event_type       String
+  step_index       Int?
+  venue            String?
+  payload          Json?
+  error            String?
+  occurred_at      DateTime @default(now())
+
+  execution_plan   execution_plan @relation(fields: [execution_plan_id], references: [id])
+
+  @@index([execution_plan_id])
+  @@index([occurred_at])
+}
+
+// ─── Twilight Account Lease ───────────────────────────────────────────────────
+// Orchestration-level coordination only. NOT authoritative account state.
+
+model twilight_account_lease {
+  id                   String            @id @default(cuid())
+  account_index        Int               @unique
+  position_instance_id String?           @unique
+  status               AccountLeaseStatus @default(active)
+  acquired_at          DateTime          @default(now())
+  released_at          DateTime?
+  staled_at            DateTime?
+  created_at           DateTime          @default(now())
+  updated_at           DateTime          @updatedAt
+
+  position_instance    position_instance? @relation(fields: [position_instance_id], references: [id])
+
+  @@index([account_index])
+  @@index([status])
+}
+
+// ─── Twilight Submission Record ───────────────────────────────────────────────
+
+model twilight_submission_record {
+  id                   String                   @id @default(cuid())
+  position_instance_id String                   @unique
+  account_index        Int
+  request_id           String?                  // relayer-assigned, nullable until acknowledged
+  tx_hash              String?                  // fetched separately after request_id_received
+  submission_status    TwilightSubmissionStatus @default(submission_pending)
+  attempt_count        Int                      @default(0)
+  last_attempt_at      DateTime?
+  raw_cli_output       String?
+  created_at           DateTime                 @default(now())
+  updated_at           DateTime                 @updatedAt
+
+  position_instance    position_instance @relation(fields: [position_instance_id], references: [id])
+
+  @@index([account_index])
+  @@index([submission_status])
+}
+
+// ─── Counterfactual Baseline ──────────────────────────────────────────────────
+
+model counterfactual_baseline {
+  id                      String   @id @default(cuid())
+  opportunity_instance_id String   @unique
+  legs_json               Json
+  total_notional_usd      Decimal  @db.Decimal(20, 8)
+  estimated_entry_fees_usd Decimal @db.Decimal(20, 8)
+  estimated_funding_rate_pct Decimal @db.Decimal(10, 6)
+  projected_daily_funding_usd Decimal @db.Decimal(20, 8)
+  market_spread_bps       Decimal  @db.Decimal(10, 4)
+  captured_at             DateTime
+  created_at              DateTime @default(now())
+
+  opportunity_instance    opportunity_instance @relation(fields: [opportunity_instance_id], references: [id])
+}
+
+// ─── Twilight Utility Assessment ──────────────────────────────────────────────
+
+model twilight_utility_assessment {
+  id                             String              @id @default(cuid())
+  position_instance_id           String              @unique
+  label                          TwilightUtilityLabel
+  deterministic_reason           String
+  factors_json                   Json
+  counterfactual_pnl_usd         Decimal             @db.Decimal(20, 8)
+  actual_pnl_usd                 Decimal             @db.Decimal(20, 8)
+  twilight_incremental_value_usd Decimal             @db.Decimal(20, 8)
+  assessed_at                    DateTime
+  created_at                     DateTime            @default(now())
+
+  position_instance              position_instance @relation(fields: [position_instance_id], references: [id])
+
+  @@index([label])
+}
+
+// ─── PnL Ledger Entry ─────────────────────────────────────────────────────────
+
+model pnl_ledger_entry {
+  id                   String   @id @default(cuid())
+  position_instance_id String
+  entry_type           String   // execution | funding | basis | fee | slippage
+  amount_usd           Decimal  @db.Decimal(20, 8)
+  period_hour          String?  // for funding: ISO hour string e.g. "2024-01-15T14:00:00Z"
+  venue_order_id       String?
+  metadata             Json?
+  accrued_at           DateTime
+  created_at           DateTime @default(now())
+
+  position_instance    position_instance @relation(fields: [position_instance_id], references: [id])
+
+  @@index([position_instance_id])
+  @@index([entry_type])
+  @@index([accrued_at])
+}
+
+// ─── Balance Snapshot ─────────────────────────────────────────────────────────
+
+model balance_snapshot {
+  id                    String   @id @default(cuid())
+  venue                 String
+  total_equity_usd      Decimal  @db.Decimal(20, 8)
+  available_margin_usd  Decimal  @db.Decimal(20, 8)
+  used_margin_usd       Decimal  @db.Decimal(20, 8)
+  unrealized_pnl_usd    Decimal  @db.Decimal(20, 8)
+  btc_balance_sats      BigInt?
+  captured_at           DateTime
+  created_at            DateTime @default(now())
+
+  @@index([venue, captured_at])
+}
+
+// ─── Position Snapshot ────────────────────────────────────────────────────────
+
+model position_snapshot {
+  id                   String   @id @default(cuid())
+  position_instance_id String
+  net_delta_usd        Decimal  @db.Decimal(20, 8)
+  total_notional_usd   Decimal  @db.Decimal(20, 8)
+  unrealized_pnl_usd   Decimal  @db.Decimal(20, 8)
+  funding_accrued_usd  Decimal  @db.Decimal(20, 8)
+  mark_price_twilight  Decimal? @db.Decimal(20, 8)
+  mark_price_cex       Decimal? @db.Decimal(20, 8)
+  captured_at          DateTime
+  created_at           DateTime @default(now())
+
+  position_instance    position_instance @relation(fields: [position_instance_id], references: [id])
+
+  @@index([position_instance_id, captured_at])
+}
+
+// ─── Market Snapshot ─────────────────────────────────────────────────────────
+
+model market_snapshot {
+  id            String   @id @default(cuid())
+  venue         String
+  symbol        String
+  mark_price    Decimal  @db.Decimal(20, 8)
+  index_price   Decimal  @db.Decimal(20, 8)
+  bid_price     Decimal  @db.Decimal(20, 8)
+  ask_price     Decimal  @db.Decimal(20, 8)
+  spread_bps    Decimal  @db.Decimal(10, 4)
+  funding_rate  Decimal  @db.Decimal(10, 6)
+  volume_24h_usd Decimal? @db.Decimal(20, 8)
+  captured_at   DateTime
+  created_at    DateTime @default(now())
+
+  @@index([venue, symbol, captured_at])
+}
+
+// ─── Rebalance Record ─────────────────────────────────────────────────────────
+
+model rebalance_record {
+  id                   String   @id @default(cuid())
+  position_instance_id String
+  trigger_reason       String
+  net_delta_before     Decimal  @db.Decimal(20, 8)
+  net_delta_after      Decimal  @db.Decimal(20, 8)
+  rebalance_size_usd   Decimal  @db.Decimal(20, 8)
+  completed            Boolean  @default(false)
+  initiated_at         DateTime @default(now())
+  completed_at         DateTime?
+  created_at           DateTime @default(now())
+
+  position_instance    position_instance @relation(fields: [position_instance_id], references: [id])
+
+  @@index([position_instance_id])
+}
+
+// ─── Reconciliation Run ───────────────────────────────────────────────────────
+
+model reconciliation_run {
+  id              String                @id @default(cuid())
+  scope           String                // 'all_venues' | venue name
+  outcome         ReconciliationOutcome
+  drifts_json     Json?
+  repairs_json    Json?
+  error           String?
+  started_at      DateTime
+  completed_at    DateTime?
+  created_at      DateTime              @default(now())
+
+  @@index([scope, started_at])
+  @@index([outcome])
+}
+
+// ─── Audit Log ────────────────────────────────────────────────────────────────
+
+model audit_log {
+  id          String   @id @default(cuid())
+  action      String
+  entity_type String
+  entity_id   String
+  actor       String
+  before      Json?
+  after       Json?
+  metadata    Json?
+  created_at  DateTime @default(now())
+
+  @@index([entity_type, entity_id])
+  @@index([action])
+  @@index([created_at])
+}
+
+// ─── Runtime Mode Record ──────────────────────────────────────────────────────
+
+model runtime_mode_record {
+  id          String      @id @default(cuid())
+  mode        RuntimeMode
+  changed_by  String
+  reason      String?
+  changed_at  DateTime    @default(now())
+
+  @@index([changed_at])
+}
+
+// ─── Operator Note ────────────────────────────────────────────────────────────
+
+model operator_note {
+  id                   String   @id @default(cuid())
+  entity_type          String
+  entity_id            String
+  note                 String
+  created_by           String
+  created_at           DateTime @default(now())
+
+  @@index([entity_type, entity_id])
+}

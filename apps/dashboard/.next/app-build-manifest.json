@@ -1,0 +1,60 @@
+{
+  "pages": {
+    "/_not-found/page": [
+      "static/chunks/webpack-232ab886d29c2455.js",
+      "static/chunks/5b8f0dd8-73ae7032bf21b30b.js",
+      "static/chunks/749-ced1d9e5078398a9.js",
+      "static/chunks/main-app-e05508f0c4e2f53d.js",
+      "static/chunks/app/_not-found/page-66102f5eb40e4a94.js"
+    ],
+    "/layout": [
+      "static/chunks/webpack-232ab886d29c2455.js",
+      "static/chunks/5b8f0dd8-73ae7032bf21b30b.js",
+      "static/chunks/749-ced1d9e5078398a9.js",
+      "static/chunks/main-app-e05508f0c4e2f53d.js",
+      "static/css/e60caa1348c871bd.css",
+      "static/chunks/388-bafb90da6c0fc399.js",
+      "static/chunks/app/layout-5dff8dd83963ba60.js"
+    ],
+    "/active-positions/page": [
+      "static/chunks/webpack-232ab886d29c2455.js",
+      "static/chunks/5b8f0dd8-73ae7032bf21b30b.js",
+      "static/chunks/749-ced1d9e5078398a9.js",
+      "static/chunks/main-app-e05508f0c4e2f53d.js",
+      "static/chunks/388-bafb90da6c0fc399.js",
+      "static/chunks/app/active-positions/page-65eec259577dd0ba.js"
+    ],
+    "/opportunity-monitor/page": [
+      "static/chunks/webpack-232ab886d29c2455.js",
+      "static/chunks/5b8f0dd8-73ae7032bf21b30b.js",
+      "static/chunks/749-ced1d9e5078398a9.js",
+      "static/chunks/main-app-e05508f0c4e2f53d.js",
+      "static/chunks/388-bafb90da6c0fc399.js",
+      "static/chunks/app/opportunity-monitor/page-8cab36261450d882.js"
+    ],
+    "/performance/page": [
+      "static/chunks/webpack-232ab886d29c2455.js",
+      "static/chunks/5b8f0dd8-73ae7032bf21b30b.js",
+      "static/chunks/749-ced1d9e5078398a9.js",
+      "static/chunks/main-app-e05508f0c4e2f53d.js",
+      "static/chunks/388-bafb90da6c0fc399.js",
+      "static/chunks/app/performance/page-5cc745cb92e1cbcf.js"
+    ],
+    "/page": [
+      "static/chunks/webpack-232ab886d29c2455.js",
+      "static/chunks/5b8f0dd8-73ae7032bf21b30b.js",
+      "static/chunks/749-ced1d9e5078398a9.js",
+      "static/chunks/main-app-e05508f0c4e2f53d.js",
+      "static/chunks/411-ef0f284a1e3fe569.js",
+      "static/chunks/app/page-643473aacd24c4da.js"
+    ],
+    "/twilight-proof/page": [
+      "static/chunks/webpack-232ab886d29c2455.js",
+      "static/chunks/5b8f0dd8-73ae7032bf21b30b.js",
+      "static/chunks/749-ced1d9e5078398a9.js",
+      "static/chunks/main-app-e05508f0c4e2f53d.js",
+      "static/chunks/388-bafb90da6c0fc399.js",
+      "static/chunks/app/twilight-proof/page-1c303c2861468da5.js"
+    ]
+  }
+}

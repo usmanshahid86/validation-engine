@@ -1,0 +1,12 @@
+{
+  "name": "@tve/exits",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": { ".": { "import": "./dist/index.js", "types": "./dist/index.d.ts" } },
+  "scripts": { "build": "tsc --build", "typecheck": "tsc --noEmit", "clean": "rm -rf dist" },
+  "dependencies": { "@tve/shared-types": "workspace:*", "@tve/domain": "workspace:*", "@tve/logger": "workspace:*", "decimal.js": "^10.4.3" },
+  "devDependencies": { "@types/node": "^20.14.10", "typescript": "^5.4.5" }
+}

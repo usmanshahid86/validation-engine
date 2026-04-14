@@ -1,0 +1,72 @@
+version: '3.9'
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: tve
+      POSTGRES_PASSWORD: tve_password
+      POSTGRES_DB: tve
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U tve"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  api:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    restart: unless-stopped
+    ports:
+      - "3001:3001"
+    environment:
+      DATABASE_URL: postgresql://tve:tve_password@postgres:5432/tve
+      NODE_ENV: production
+      RUNTIME_MODE: shadow
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-changeme_must_be_12_chars}
+      SESSION_SECRET: ${SESSION_SECRET:-changeme_session_secret_must_be_32_chars_minimum}
+      STRATEGY_API_BASE_URL: ${STRATEGY_API_BASE_URL:-http://134.199.214.129:3000}
+      STRATEGY_API_KEY: ${STRATEGY_API_KEY:-123hEll@he}
+      LOG_LEVEL: info
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  worker:
+    build:
+      context: .
+      dockerfile: apps/worker/Dockerfile
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql://tve:tve_password@postgres:5432/tve
+      NODE_ENV: production
+      RUNTIME_MODE: shadow
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-changeme_must_be_12_chars}
+      SESSION_SECRET: ${SESSION_SECRET:-changeme_session_secret_must_be_32_chars_minimum}
+      STRATEGY_API_BASE_URL: ${STRATEGY_API_BASE_URL:-http://134.199.214.129:3000}
+      STRATEGY_API_KEY: ${STRATEGY_API_KEY:-123hEll@he}
+      LOG_LEVEL: info
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  dashboard:
+    build:
+      context: .
+      dockerfile: apps/dashboard/Dockerfile
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:3001}
+    depends_on:
+      - api
+
+volumes:
+  postgres_data:
